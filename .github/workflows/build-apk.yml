@@ -18,61 +18,47 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 33
-          build-tools: 33.0.2
-
-      - name: Verify project files
+      - name: Check Android SDK
         run: |
-          ls -la
-          ls -la res src assets || true
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
+          ls -la "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" || true
+          ls -la "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" || true
+          ls -la "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/platforms" || true
 
-      - name: Build APK with build-tools
+      - name: Build APK
         run: |
-          set -e
+          set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          BUILD_TOOLS="$SDK_ROOT/build-tools/33.0.2"
-          PLATFORM_JAR="$SDK_ROOT/platforms/android-33/android.jar"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          PLATFORM_JAR=$(ls "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
 
-          if [ ! -d "$BUILD_TOOLS" ]; then
-            BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
-          fi
-          if [ ! -f "$PLATFORM_JAR" ]; then
-            PLATFORM_JAR=$(ls "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
-          fi
-
-          echo "Using BUILD_TOOLS=$BUILD_TOOLS"
-          echo "Using PLATFORM_JAR=$PLATFORM_JAR"
+          echo "BUILD_TOOLS=$BUILD_TOOLS"
+          echo "PLATFORM_JAR=$PLATFORM_JAR"
 
           rm -rf build src/gen
           mkdir -p build/classes src/gen
 
           "$BUILD_TOOLS/aapt2" compile --dir res -o build/res.zip
 
-          AAPT_ASSETS=""
+          ASSET_ARGS=""
           if [ -d assets ]; then
-            AAPT_ASSETS="-A assets"
+            ASSET_ARGS="-A assets"
           fi
 
           "$BUILD_TOOLS/aapt2" link \
             -o build/unsigned.apk \
             -I "$PLATFORM_JAR" \
             --manifest AndroidManifest.xml \
-            $AAPT_ASSETS \
+            $ASSET_ARGS \
             build/res.zip \
             --java src/gen
 
-          javac -source 17 -target 17 \
-            -cp "$PLATFORM_JAR" \
-            -d build/classes \
-            $(find src -name "*.java")
+          JAVA_SRCS=$(find src -name "*.java")
+          javac -source 17 -target 17 -cp "$PLATFORM_JAR" -d build/classes $JAVA_SRCS
 
-          "$BUILD_TOOLS/d8" \
-            --lib "$PLATFORM_JAR" \
-            --output build/dex \
-            $(find build/classes -name "*.class")
+          CLASS_FILES=$(find build/classes -name "*.class")
+          "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --output build/dex $CLASS_FILES
 
           cp build/dex/classes.dex .
           zip -uj build/unsigned.apk classes.dex
