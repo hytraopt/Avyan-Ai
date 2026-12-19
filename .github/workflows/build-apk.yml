@@ -1,0 +1,75 @@
+name: Build Avyan AI APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build APK with build-tools
+        run: |
+          set -e
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          PLATFORM_JAR=$(ls $ANDROID_HOME/platforms/android-*/android.jar | sort -V | tail -n 1)
+
+          mkdir -p build/classes src/gen res/mipmap-xxxhdpi
+
+          "$BUILD_TOOLS/aapt2" compile --dir res -o build/res.zip
+          "$BUILD_TOOLS/aapt2" link \
+            -o build/unsigned.apk \
+            -I "$PLATFORM_JAR" \
+            --manifest AndroidManifest.xml \
+            -A assets \
+            build/res.zip \
+            --java src/gen
+
+          javac -source 17 -target 17 \
+            -cp "$PLATFORM_JAR" \
+            -d build/classes \
+            $(find src -name "*.java")
+
+          "$BUILD_TOOLS/d8" \
+            --lib "$PLATFORM_JAR" \
+            --output build/dex \
+            $(find build/classes -name "*.class")
+
+          cp build/dex/classes.dex .
+          zip -uj build/unsigned.apk classes.dex
+
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=AvyanAI,O=Android,C=IN"
+
+          "$BUILD_TOOLS/zipalign" -p -f 4 build/unsigned.apk build/aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --out AvyanAI.apk \
+            build/aligned.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AvyanAI-APK
+          path: AvyanAI.apk
