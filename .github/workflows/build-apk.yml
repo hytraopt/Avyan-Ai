@@ -20,21 +20,47 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          api-level: 33
+          build-tools: 33.0.2
+
+      - name: Verify project files
+        run: |
+          ls -la
+          ls -la res src assets || true
 
       - name: Build APK with build-tools
         run: |
           set -e
-          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          PLATFORM_JAR=$(ls $ANDROID_HOME/platforms/android-*/android.jar | sort -V | tail -n 1)
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BUILD_TOOLS="$SDK_ROOT/build-tools/33.0.2"
+          PLATFORM_JAR="$SDK_ROOT/platforms/android-33/android.jar"
 
-          mkdir -p build/classes src/gen res/mipmap-xxxhdpi
+          if [ ! -d "$BUILD_TOOLS" ]; then
+            BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          fi
+          if [ ! -f "$PLATFORM_JAR" ]; then
+            PLATFORM_JAR=$(ls "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          fi
+
+          echo "Using BUILD_TOOLS=$BUILD_TOOLS"
+          echo "Using PLATFORM_JAR=$PLATFORM_JAR"
+
+          rm -rf build src/gen
+          mkdir -p build/classes src/gen
 
           "$BUILD_TOOLS/aapt2" compile --dir res -o build/res.zip
+
+          AAPT_ASSETS=""
+          if [ -d assets ]; then
+            AAPT_ASSETS="-A assets"
+          fi
+
           "$BUILD_TOOLS/aapt2" link \
             -o build/unsigned.apk \
             -I "$PLATFORM_JAR" \
             --manifest AndroidManifest.xml \
-            -A assets \
+            $AAPT_ASSETS \
             build/res.zip \
             --java src/gen
 
